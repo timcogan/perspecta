@@ -172,7 +172,7 @@ pub(crate) fn render_file(
         _ => return Err(RenderError::Unsupported),
     };
     let pixels: Vec<u8> = image
-        .pixels
+        .pixels()
         .iter()
         .flat_map(|pixel| pixel.to_array())
         .collect();
