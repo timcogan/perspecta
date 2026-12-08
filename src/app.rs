@@ -2968,7 +2968,7 @@ impl DicomViewerApp {
                                     if let Some(viewport) =
                                         self.mammo_group.get_mut(index).and_then(Option::as_mut)
                                     {
-                                        let texture_size = viewport.texture.size_vec2();
+                                        let texture_size = viewport.texture.resolution_vec2();
                                         if texture_size.x > 0.0
                                             && texture_size.y > 0.0
                                             && viewport_rect.is_positive()
@@ -4020,7 +4020,7 @@ impl eframe::App for DicomViewerApp {
                 let available = ui.available_size();
                 let (canvas_rect, response) =
                     ui.allocate_exact_size(available, Sense::click_and_drag());
-                let image_size = texture.size_vec2();
+                let image_size = texture.resolution_vec2();
                 let primary_interaction_blocked =
                     self.maybe_clear_live_measurement_with_primary(&response);
                 if image_size.x > 0.0 && image_size.y > 0.0 && canvas_rect.is_positive() {

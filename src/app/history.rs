@@ -1308,7 +1308,7 @@ impl DicomViewerApp {
                             .show(ui, |ui| {
                                 ui.horizontal_wrapped(|ui| {
                                     for thumb in &entry.thumbs {
-                                        let texture_size = thumb.texture.size_vec2();
+                                        let texture_size = thumb.texture.resolution_vec2();
                                         let max_side = texture_size.x.max(texture_size.y).max(1.0);
                                         let scale = (HISTORY_LIST_THUMB_MAX_DIM / max_side)
                                             .clamp(0.01, 1.0);
@@ -1423,8 +1423,8 @@ pub(super) fn web_history_retained_entry_flags_with_counter(
 }
 
 pub(super) fn downsample_color_image(source: &ColorImage, max_dim: usize) -> ColorImage {
-    let source_width = source.size[0];
-    let source_height = source.size[1];
+    let source_width = source.width();
+    let source_height = source.height();
     if source_width == 0 || source_height == 0 || max_dim == 0 {
         return source.clone();
     }
@@ -1444,7 +1444,7 @@ pub(super) fn downsample_color_image(source: &ColorImage, max_dim: usize) -> Col
         for target_x in 0..target_width {
             let source_x = ((target_x * source_width) / target_width).min(source_width - 1);
             let source_index = source_y * source_width + source_x;
-            pixels.push(source.pixels[source_index]);
+            pixels.push(source.pixels()[source_index]);
         }
     }
 
@@ -1470,8 +1470,8 @@ pub(super) fn compose_grid_thumb(images: &[ColorImage], max_dim: usize) -> Color
     let align_mammo = matches!(images.len(), 4 | 8);
 
     for (index, image) in images.iter().enumerate() {
-        let source_width = image.size[0].max(1);
-        let source_height = image.size[1].max(1);
+        let source_width = image.width().max(1);
+        let source_height = image.height().max(1);
 
         let scale = (cell_width as f32 / source_width as f32)
             .min(cell_height as f32 / source_height as f32);
@@ -1497,7 +1497,7 @@ pub(super) fn compose_grid_thumb(images: &[ColorImage], max_dim: usize) -> Color
                 let source_x = ((x * source_width) / draw_width).min(source_width - 1);
                 let source_index = source_y * source_width + source_x;
                 let target_index = (base_y + y) * target_width + (base_x + x);
-                pixels[target_index] = image.pixels[source_index];
+                pixels[target_index] = image.pixels()[source_index];
             }
         }
     }
