@@ -705,6 +705,7 @@ mod tests {
         let mut app = DicomViewerApp {
             image: Some(image),
             full_metadata_popup_open: true,
+            keyboard_shortcuts: KeyboardShortcuts::default(),
             ..Default::default()
         };
         let ctx = egui::Context::default();
