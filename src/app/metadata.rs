@@ -1,4 +1,6 @@
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
+
+use eframe::egui::AtomExt;
 
 use super::*;
 use crate::dicom::{
@@ -6,6 +8,135 @@ use crate::dicom::{
 };
 
 const METADATA_OVERLAY_TEXT_BACKGROUND: egui::Color32 = egui::Color32::from_black_alpha(128);
+
+#[derive(Default)]
+pub(super) struct MetadataSearch {
+    query: String,
+    source: Option<Weak<[FullMetadataField]>>,
+    matches: Option<Vec<MetadataMatch>>,
+}
+
+// Keep original field and item indices so filtering preserves order and item numbers.
+struct MetadataMatch {
+    index: usize,
+    // A sequence with no matching descendants matched its own label. Keep it browsable.
+    children: Vec<MetadataMatch>,
+}
+
+impl MetadataSearch {
+    fn show(&mut self, ui: &mut egui::Ui, metadata: &Arc<[FullMetadataField]>) -> bool {
+        let id = egui::Id::unique("full-metadata-search");
+        let source = Arc::downgrade(metadata);
+        let new_source = self.source.as_ref().is_none_or(|old| !old.ptr_eq(&source));
+        if new_source {
+            self.source = Some(source);
+            self.query.clear();
+            self.matches = None;
+            // Do not carry the text editor's undo history between objects or popup sessions.
+            egui::text_edit::TextEditState::default().store(ui.ctx(), id);
+        }
+
+        let changed = ui.horizontal(|ui| self.search_bar(ui, id)).inner;
+        if changed {
+            let query = self.query.trim().to_lowercase();
+            self.matches = (!query.is_empty()).then(|| matching_fields(metadata, &query));
+        }
+        changed || new_source
+    }
+
+    fn search_bar(&mut self, ui: &mut egui::Ui, id: egui::Id) -> bool {
+        egui::WidgetAtom::new(egui::Atom::paint([14.0, 14.0], Self::paint_search_icon)).show(ui);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let clear = ui
+                .add_enabled(!self.query.is_empty(), egui::Button::new("Clear"))
+                .clicked();
+            if clear {
+                self.query.clear();
+            }
+            // egui uses the first hint atom's bounds to paint the empty field's caret.
+            let spacer = egui::Atom::grow().atom_size(egui::vec2(
+                0.0,
+                ui.text_style_height(&egui::TextStyle::Body),
+            ));
+            let edit = ui
+                .add(
+                    egui::TextEdit::singleline(&mut self.query)
+                        .id(id)
+                        .desired_width(f32::INFINITY)
+                        .hint_text((
+                            spacer.clone(),
+                            "Search by keyword, tag, VR, or value".atom_shrink(true),
+                            spacer,
+                        )),
+                )
+                .accessible_name("Search metadata");
+            if clear {
+                edit.request_focus();
+            }
+            clear || edit.changed()
+        })
+        .inner
+    }
+
+    fn paint_search_icon(ui: &egui::Ui, args: egui::AtomPaintArgs) {
+        let stroke = egui::Stroke::new(ICON_STROKE_WIDTH, args.fallback_text_color);
+        let center = args.rect.center() - egui::Vec2::splat(1.5);
+        ui.painter().circle_stroke(center, 4.5, stroke);
+        ui.painter().line_segment(
+            [
+                center + egui::Vec2::splat(3.2),
+                args.rect.right_bottom() - egui::Vec2::splat(1.0),
+            ],
+            stroke,
+        );
+    }
+}
+
+fn matching_fields(fields: &[FullMetadataField], query: &str) -> Vec<MetadataMatch> {
+    let contains = |text: &str| text.to_lowercase().contains(query);
+    let mut matches = Vec::new();
+    for (index, field) in fields.iter().enumerate() {
+        let mut children = Vec::new();
+        let direct_match = contains(&field.keyword) || contains(&field.tag) || contains(&field.vr);
+        match &field.value {
+            FullMetadataValue::Scalar(value) if !direct_match && !contains(value) => continue,
+            FullMetadataValue::Scalar(_) => {}
+            FullMetadataValue::Sequence(items) => {
+                for (index, item) in items.iter().enumerate() {
+                    let fields = matching_fields(&item.fields, query);
+                    if !fields.is_empty() {
+                        children.push(MetadataMatch {
+                            index,
+                            children: fields,
+                        });
+                    }
+                }
+                if !direct_match && children.is_empty() {
+                    continue;
+                }
+            }
+        }
+        matches.push(MetadataMatch { index, children });
+    }
+    matches
+}
+
+fn visible_entries(
+    len: usize,
+    matches: Option<&[MetadataMatch]>,
+) -> impl Iterator<Item = (usize, Option<&[MetadataMatch]>)> {
+    let count = matches.map_or(len, |entries| entries.len());
+    (0..count).map(move |i| match matches {
+        None => (i, None),
+        Some(entries) => {
+            let entry = &entries[i];
+            (
+                entry.index,
+                (!entry.children.is_empty()).then_some(entry.children.as_slice()),
+            )
+        }
+    })
+}
 
 impl DicomViewerApp {
     pub(super) fn active_full_metadata(&self) -> Option<Arc<[FullMetadataField]>> {
@@ -26,11 +157,16 @@ impl DicomViewerApp {
         if !self.can_toggle_full_metadata_popup() {
             return;
         }
-        self.full_metadata_popup_open = !self.full_metadata_popup_open;
+        if self.full_metadata_popup_open {
+            self.close_full_metadata_popup();
+        } else {
+            self.full_metadata_popup_open = true;
+        }
     }
 
     pub(super) fn close_full_metadata_popup(&mut self) {
         self.full_metadata_popup_open = false;
+        self.metadata_search = MetadataSearch::default();
     }
 
     pub(super) fn poll_full_metadata_load(&mut self, ctx: &egui::Context) {
@@ -81,33 +217,33 @@ impl DicomViewerApp {
         if open_requested && toggle_enabled {
             self.full_metadata_popup_open = true;
         }
-        if !has_full_metadata {
-            self.full_metadata_popup_open = false;
+        if !self.full_metadata_popup_open {
             return;
         }
-
-        if !self.full_metadata_popup_open {
+        if !has_full_metadata {
+            self.close_full_metadata_popup();
             return;
         }
 
         self.ensure_active_full_metadata_loading(ctx);
 
+        let mut popup_open = true;
         if self.active_full_metadata_loading() {
-            let mut popup_open = self.full_metadata_popup_open;
             Self::show_full_metadata_loading_popup(ctx, &mut popup_open);
-            self.full_metadata_popup_open = popup_open;
             ctx.request_repaint_after(Duration::from_millis(16));
-            return;
+        } else if let Some(metadata) = self.active_full_metadata() {
+            Self::show_full_metadata_popup(
+                ctx,
+                &metadata,
+                &mut popup_open,
+                &mut self.metadata_search,
+            );
+        } else {
+            popup_open = false;
         }
-
-        let Some(metadata) = self.active_full_metadata() else {
-            self.full_metadata_popup_open = false;
-            return;
-        };
-
-        let mut popup_open = self.full_metadata_popup_open;
-        Self::show_full_metadata_popup(ctx, metadata.as_ref(), &mut popup_open);
-        self.full_metadata_popup_open = popup_open;
+        if !popup_open {
+            self.close_full_metadata_popup();
+        }
     }
 
     fn has_active_full_metadata(&self) -> bool {
@@ -279,21 +415,28 @@ impl DicomViewerApp {
 
     fn show_full_metadata_popup(
         ctx: &egui::Context,
-        metadata: &[FullMetadataField],
+        metadata: &Arc<[FullMetadataField]>,
         popup_open: &mut bool,
+        search: &mut MetadataSearch,
     ) {
         Self::with_full_metadata_popup_window(ctx, popup_open, |ui| {
-            egui::ScrollArea::vertical()
+            let reset_scroll = search.show(ui, metadata);
+            ui.add_space(6.0);
+            let mut scroll = egui::ScrollArea::vertical()
                 .id_salt("full-metadata-popup-scroll")
-                .show(ui, |ui| {
-                    if metadata.is_empty() {
-                        ui.label("No metadata fields available.");
-                        return;
-                    }
-
-                    let mut path = Vec::new();
-                    Self::show_full_metadata_fields(ui, metadata, &mut path);
-                });
+                .auto_shrink([false, false]);
+            if reset_scroll {
+                scroll = scroll.vertical_scroll_offset(0.0);
+            }
+            scroll.show(ui, |ui| {
+                if metadata.is_empty() {
+                    ui.label("No metadata fields available.");
+                } else if matches!(search.matches.as_deref(), Some([])) {
+                    ui.label("No matching metadata fields.");
+                } else {
+                    Self::show_full_metadata_fields(ui, metadata, search.matches.as_deref());
+                }
+            });
         });
     }
 
@@ -320,8 +463,13 @@ impl DicomViewerApp {
             popup_open,
             popup_id,
             "Metadata fields",
-            default_size,
-            true,
+            |window| {
+                let mut title_frame =
+                    egui::Frame::window(&ctx.global_style()).stroke(egui::Stroke::NONE);
+                // The content's top margin already separates the search row from the title.
+                title_frame.inner_margin.bottom = 0;
+                window.default_size(default_size).title_frame(title_frame)
+            },
             add_contents,
         );
     }
@@ -329,12 +477,12 @@ impl DicomViewerApp {
     fn show_full_metadata_fields(
         ui: &mut egui::Ui,
         fields: &[FullMetadataField],
-        path: &mut Vec<usize>,
+        matches: Option<&[MetadataMatch]>,
     ) {
-        for (field_index, field) in fields.iter().enumerate() {
-            path.push(field_index);
-            Self::show_full_metadata_field(ui, field, path);
-            path.pop();
+        for (index, items) in visible_entries(fields.len(), matches) {
+            ui.push_id(index, |ui| {
+                Self::show_full_metadata_field(ui, &fields[index], items)
+            });
             ui.add_space(4.0);
         }
     }
@@ -342,9 +490,9 @@ impl DicomViewerApp {
     fn show_full_metadata_field(
         ui: &mut egui::Ui,
         field: &FullMetadataField,
-        path: &mut Vec<usize>,
+        matching_items: Option<&[MetadataMatch]>,
     ) {
-        ui.push_id(path.clone(), |ui| match &field.value {
+        match &field.value {
             FullMetadataValue::Scalar(value) => {
                 ui.horizontal_wrapped(|ui| {
                     ui.monospace(Self::full_metadata_field_label(field));
@@ -363,32 +511,32 @@ impl DicomViewerApp {
                     field.vr,
                     items.len()
                 ))
+                .id_salt(("sequence", matching_items.is_some()))
+                .default_open(matching_items.is_some())
                 .show(ui, |ui| {
-                    for (item_index, item) in items.iter().enumerate() {
-                        path.push(item_index);
-                        Self::show_full_metadata_item(ui, item_index, item, path);
-                        path.pop();
+                    for (index, fields) in visible_entries(items.len(), matching_items) {
+                        Self::show_full_metadata_item(ui, index, &items[index], fields);
                         ui.add_space(6.0);
                     }
                 });
             }
-        });
+        }
     }
 
     fn show_full_metadata_item(
         ui: &mut egui::Ui,
         item_index: usize,
         item: &FullMetadataItem,
-        path: &mut Vec<usize>,
+        matches: Option<&[MetadataMatch]>,
     ) {
-        ui.push_id(path.clone(), |ui| {
+        ui.push_id(item_index, |ui| {
             ui.group(|ui| {
                 ui.label(egui::RichText::new(format!("Item {}", item_index + 1)).strong());
                 ui.add_space(4.0);
                 if item.fields.is_empty() {
                     ui.label("No fields.");
                 } else {
-                    Self::show_full_metadata_fields(ui, &item.fields, path);
+                    Self::show_full_metadata_fields(ui, &item.fields, matches);
                 }
             });
         });
@@ -415,6 +563,129 @@ mod tests {
             vr: "PN".to_string(),
             value: FullMetadataValue::Scalar("Doe^Jane".to_string()),
         }]
+    }
+
+    fn view_position() -> FullMetadataField {
+        FullMetadataField {
+            keyword: "ViewPosition".into(),
+            tag: "(0018,5101)".into(),
+            vr: "CS".into(),
+            value: FullMetadataValue::Scalar("LATERAL".into()),
+        }
+    }
+
+    #[test]
+    fn search_matches_partial_keywords_tags_vrs_and_values() {
+        let mut fields = sample_full_metadata();
+        fields.push(view_position());
+        for query in ["position", "0018,51", "cs", "tera"] {
+            let matches = matching_fields(&fields, query);
+            assert_eq!(matches.len(), 1, "query {query}");
+            assert_eq!(matches[0].index, 1);
+        }
+        assert!(matching_fields(&fields, "missing").is_empty());
+    }
+
+    #[test]
+    fn search_keeps_the_original_path_to_nested_matches() {
+        let sequence = |items| FullMetadataField {
+            keyword: "ContentSequence".into(),
+            tag: "(0040,A730)".into(),
+            vr: "SQ".into(),
+            value: FullMetadataValue::Sequence(items),
+        };
+        let mut fields = sample_full_metadata();
+        fields.push(view_position());
+        let nested = sequence(vec![FullMetadataItem { fields }]);
+        let metadata = [sequence(vec![
+            FullMetadataItem {
+                fields: sample_full_metadata(),
+            },
+            FullMetadataItem {
+                fields: vec![nested],
+            },
+        ])];
+
+        let matches = matching_fields(&metadata, "lateral");
+        let mut path = Vec::new();
+        let mut entries = matches.as_slice();
+        while let [entry] = entries {
+            path.push(entry.index);
+            entries = &entry.children;
+        }
+        assert_eq!(path, [0, 1, 0, 0, 1]);
+        assert!(entries.is_empty());
+        assert!(matching_fields(&metadata, "missing").is_empty());
+    }
+
+    #[test]
+    fn search_resets_on_blank_input_and_active_object_changes() {
+        let ctx = egui::Context::default();
+        let mut search = MetadataSearch::default();
+        let mut show = |metadata: &Arc<[FullMetadataField]>, text: &str| {
+            let input = egui::RawInput {
+                events: vec![egui::Event::Text(text.into())],
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| {
+                ui.memory_mut(|mem| mem.request_focus(egui::Id::unique("full-metadata-search")));
+                search.show(ui, metadata);
+            })
+            .drop_without_applying_deltas();
+            search.matches.as_ref().map(Vec::len)
+        };
+        let fields = sample_full_metadata().into();
+        assert_eq!(show(&fields, "   "), None);
+        assert_eq!(show(&fields, "name"), Some(1));
+        assert_eq!(show(&fields, "xyz"), Some(0));
+        assert_eq!(show(&vec![view_position()].into(), ""), None);
+        assert!(search.query.is_empty());
+    }
+
+    #[test]
+    fn typing_in_search_filters_the_popup_without_triggering_shortcuts() {
+        let mut image = DicomImage::test_stub(None);
+        let mut fields = sample_full_metadata();
+        fields.push(view_position());
+        image.full_metadata = fields.into();
+        let mut app = DicomViewerApp {
+            image: Some(image),
+            full_metadata_popup_open: true,
+            keyboard_shortcuts: KeyboardShortcuts::default(),
+            ..Default::default()
+        };
+        let ctx = egui::Context::default();
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut run = |app: &mut DicomViewerApp, events| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame))
+                .drop_without_applying_deltas();
+        };
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        run(&mut app, vec![]);
+        ctx.memory_mut(|mem| mem.request_focus(egui::Id::unique("full-metadata-search")));
+        run(
+            &mut app,
+            vec![key(egui::Key::V), egui::Event::Text("  ViEw  ".into())],
+        );
+        assert!(app.full_metadata_popup_open);
+        let results = app.metadata_search.matches.as_ref().expect("active search");
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].index, 1);
+
+        run(&mut app, vec![key(egui::Key::Escape)]);
+        assert!(!app.full_metadata_popup_open);
+        assert!(app.metadata_search.query.is_empty());
+        assert!(app.metadata_search.matches.is_none());
     }
 
     #[test]

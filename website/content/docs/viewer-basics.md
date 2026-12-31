@@ -2,7 +2,7 @@
 title = "Viewer Basics"
 description = "Learn the main viewer layouts, controls, and overlay behavior in Perspecta."
 weight = 15
-last_updated = "2026-04-10"
+last_updated = "2026-12-30"
 +++
 
 Use this page after a study or report is already open. It covers the main viewer layouts, navigation, zoom and pan behavior, cine, and overlays.
@@ -16,7 +16,13 @@ Use this page after a study or report is already open. It covers the main viewer
 - `8` images: comparison grid (`2x4`)
 - GSPS DICOM objects can accompany image files as overlays and do not consume display slots
 - Structured Reports open in a dedicated document view instead of an image layout
-- The metadata overlay on the left shows selected fields for the active object; use `View all fields (V)` to open the full field list with expandable sequences
+- The metadata overlay on the left shows selected fields for the active object
+
+## Search metadata
+
+Select **View all fields** or press `V`. In the search box marked with a magnifying glass, type part of a DICOM keyword, tag, value representation (VR), or value. For example, `spacing` finds `PixelSpacing`. Results update as you type and ignore case. Sequences expand to show matching fields under their original item numbers.
+
+Single-key shortcuts pause while you type. Select **Clear** to see all fields again. Closing the popup or switching objects clears the search.
 
 ## Navigation
 

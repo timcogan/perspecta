@@ -469,6 +469,7 @@ pub struct DicomViewerApp {
     history_entries: Vec<HistoryEntry>,
     visible_metadata_fields: HashSet<String>,
     full_metadata_popup_open: bool,
+    metadata_search: metadata::MetadataSearch,
     settings_path: Option<PathBuf>,
     settings_window_open: bool,
     secondary_color: egui::Color32,
@@ -563,6 +564,7 @@ impl DicomViewerApp {
             history_entries: Vec::new(),
             visible_metadata_fields: settings.visible_metadata_fields,
             full_metadata_popup_open: false,
+            metadata_search: Default::default(),
             settings_path,
             settings_window_open: false,
             secondary_color: settings.secondary_color,
@@ -1046,13 +1048,12 @@ impl DicomViewerApp {
         }
     }
 
-    fn with_centered_popup_window(
+    fn with_centered_popup_window<'a>(
         ctx: &egui::Context,
-        popup_open: &mut bool,
+        popup_open: &'a mut bool,
         popup_id: egui::Id,
         title: &'static str,
-        default_size: egui::Vec2,
-        resizable: bool,
+        configure: impl FnOnce(egui::Window<'a>) -> egui::Window<'a>,
         add_contents: impl FnOnce(&mut egui::Ui),
     ) {
         let previous_visuals = ctx.global_style().visuals.clone();
@@ -1061,7 +1062,7 @@ impl DicomViewerApp {
         popup_visuals.widgets.noninteractive.bg_stroke = egui::Stroke::NONE;
         ctx.set_visuals(popup_visuals);
 
-        egui::Window::new(
+        let window = egui::Window::new(
             egui::RichText::new(title)
                 .size(TITLE_TEXT_SIZE)
                 .color(previous_visuals.text_color()),
@@ -1070,10 +1071,8 @@ impl DicomViewerApp {
         .order(egui::Order::Foreground)
         .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
         .collapsible(false)
-        .default_size(default_size)
-        .open(popup_open)
-        .resizable(resizable)
-        .show(ctx, add_contents);
+        .open(popup_open);
+        configure(window).show(ctx, add_contents);
         ctx.move_to_top(egui::LayerId::new(egui::Order::Foreground, popup_id));
 
         ctx.set_visuals(previous_visuals);
@@ -1091,22 +1090,17 @@ impl DicomViewerApp {
             &mut window_open,
             egui::Id::unique("settings-popup"),
             "Settings",
-            egui::vec2(420.0, 250.0),
-            false,
+            |window| window.default_size([420.0, 250.0]).resizable(false),
             |ui| {
                 ui.horizontal(|ui| {
                     ui.label("Secondary color");
-                    let refresh_button_size = ui.spacing().interact_size.y;
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .add_sized(
-                                [refresh_button_size, refresh_button_size],
-                                egui::Button::new(egui::RichText::new("↺").size(14.0))
-                                    .fill(egui::Color32::BLACK)
-                                    .stroke(egui::Stroke::NONE),
-                            )
-                            .on_hover_text("Reset secondary color")
-                            .clicked()
+                        if Self::reset_button(
+                            ui,
+                            ui.spacing().interact_size.y,
+                            "Reset secondary color",
+                        )
+                        .clicked()
                         {
                             changed |= self.reset_secondary_color();
                         }
@@ -1129,19 +1123,9 @@ impl DicomViewerApp {
                     ui.horizontal(|ui| {
                         ui.label(action.label());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui
-                                .add_sized(
-                                    [24.0, 24.0],
-                                    egui::Button::new(egui::RichText::new("↺").size(14.0))
-                                        .fill(egui::Color32::BLACK)
-                                        .stroke(egui::Stroke::NONE),
-                                )
-                                .on_hover_text(format!(
-                                    "Reset to {}",
-                                    action.default_key().symbol_or_name()
-                                ))
-                                .clicked()
-                            {
+                            let reset_label =
+                                format!("Reset to {}", action.default_key().symbol_or_name());
+                            if Self::reset_button(ui, 24.0, &reset_label).clicked() {
                                 self.shortcut_capture = None;
                                 match self.keyboard_shortcuts.reset(action) {
                                     Ok(action_changed) => {
@@ -2538,9 +2522,41 @@ impl DicomViewerApp {
         )
     }
 
-    fn register_icon_button_accessibility(response: &egui::Response, label: &'static str) {
+    fn register_icon_button_accessibility(response: &egui::Response, label: &str) {
         let enabled = response.enabled();
         response.widget_info(move || egui::WidgetInfo::labeled(egui::Role::Button, enabled, label));
+    }
+
+    fn reset_button(ui: &mut egui::Ui, side: f32, label: &str) -> egui::Response {
+        let response = ui.add_sized(
+            [side, side],
+            egui::Button::new(())
+                .fill(egui::Color32::BLACK)
+                .stroke(egui::Stroke::NONE),
+        );
+        Self::register_icon_button_accessibility(&response, label);
+        let stroke = Self::icon_stroke(ui, &response);
+        let center = response.rect.center();
+        let radius = side * 0.28;
+        // Leave a gap on the left for the counterclockwise arrowhead.
+        let arc = (0..=24)
+            .map(|i| {
+                let angle = (202.5 + 315.0 * i as f32 / 24.0).to_radians();
+                center + egui::Vec2::angled(angle) * radius
+            })
+            .collect::<Vec<_>>();
+        let tip = arc[0];
+        let head = radius * 0.75;
+        ui.painter().add(egui::Shape::line(arc, stroke));
+        ui.painter().add(egui::Shape::line(
+            vec![
+                tip - egui::vec2(0.0, head),
+                tip,
+                tip + egui::vec2(head, 0.0),
+            ],
+            stroke,
+        ));
+        response.on_hover_text(label)
     }
 
     fn paint_close_icon(painter: &egui::Painter, button_rect: egui::Rect, stroke: egui::Stroke) {
@@ -3341,6 +3357,7 @@ impl eframe::App for DicomViewerApp {
         let mut next_overlay_pressed = false;
         let mut toggle_metadata_pressed = false;
         let mut escape_pressed = false;
+        let editing_text = ctx.text_edit_focused();
         ctx.input_mut(|input| {
             if input.consume_key(
                 egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
@@ -3353,6 +3370,12 @@ impl eframe::App for DicomViewerApp {
                 history_cycle_direction = Some(-1);
             } else if input.consume_key(egui::Modifiers::NONE, egui::Key::Tab) {
                 history_cycle_direction = Some(1);
+            }
+            if self.has_live_measurement() || self.full_metadata_popup_open {
+                escape_pressed = input.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
+            }
+            if editing_text {
+                return;
             }
             toggle_cine_pressed = consume_unmodified_shortcut(
                 input,
@@ -3371,9 +3394,6 @@ impl eframe::App for DicomViewerApp {
                     input,
                     self.keyboard_shortcuts.key(ShortcutAction::ToggleMetadata),
                 );
-            }
-            if self.has_live_measurement() || self.full_metadata_popup_open {
-                escape_pressed = input.consume_key(egui::Modifiers::NONE, egui::Key::Escape);
             }
         });
         if close_app_requested {
@@ -3683,20 +3703,10 @@ impl eframe::App for DicomViewerApp {
                             WlOverlayRow::Center => {
                                 let center_range = (state.min_value as f32 - 2000.0)
                                     ..=(state.max_value as f32 + 2000.0);
-                                let refresh_button_size = ui.spacing().interact_size.y;
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ui
-                                            .add_sized(
-                                                [refresh_button_size, row_height],
-                                                egui::Button::new(
-                                                    egui::RichText::new("↺").size(14.0),
-                                                )
-                                                .fill(egui::Color32::BLACK)
-                                                .stroke(egui::Stroke::NONE),
-                                            )
-                                            .on_hover_text("Reset Center")
+                                        if Self::reset_button(ui, row_height, "Reset Center")
                                             .clicked()
                                         {
                                             state.window_center = state.default_center;
@@ -3736,20 +3746,10 @@ impl eframe::App for DicomViewerApp {
                                     * 2.0)
                                     .max(1.0);
                                 let width_range = 1.0..=max_width;
-                                let refresh_button_size = ui.spacing().interact_size.y;
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ui
-                                            .add_sized(
-                                                [refresh_button_size, row_height],
-                                                egui::Button::new(
-                                                    egui::RichText::new("↺").size(14.0),
-                                                )
-                                                .fill(egui::Color32::BLACK)
-                                                .stroke(egui::Stroke::NONE),
-                                            )
-                                            .on_hover_text("Reset Width")
+                                        if Self::reset_button(ui, row_height, "Reset Width")
                                             .clicked()
                                         {
                                             state.window_width = state.default_width;
@@ -3787,20 +3787,10 @@ impl eframe::App for DicomViewerApp {
                             WlOverlayRow::Frame => {
                                 let mut frame_index = state.current_frame as u32;
                                 let max_frame = state.frame_count.saturating_sub(1) as u32;
-                                let refresh_button_size = ui.spacing().interact_size.y;
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ui
-                                            .add_sized(
-                                                [refresh_button_size, row_height],
-                                                egui::Button::new(
-                                                    egui::RichText::new("↺").size(14.0),
-                                                )
-                                                .fill(egui::Color32::BLACK)
-                                                .stroke(egui::Stroke::NONE),
-                                            )
-                                            .on_hover_text("Reset Frame")
+                                        if Self::reset_button(ui, row_height, "Reset Frame")
                                             .clicked()
                                         {
                                             frame_index = 0;
@@ -3847,23 +3837,10 @@ impl eframe::App for DicomViewerApp {
                                 );
                             }
                             WlOverlayRow::CineFps => {
-                                let refresh_button_size = ui.spacing().interact_size.y;
                                 ui.with_layout(
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
-                                        if ui
-                                            .add(
-                                                egui::Button::new(
-                                                    egui::RichText::new("↺").size(14.0),
-                                                )
-                                                .fill(egui::Color32::BLACK)
-                                                .stroke(egui::Stroke::NONE)
-                                                .min_size(egui::vec2(
-                                                    refresh_button_size,
-                                                    row_height,
-                                                )),
-                                            )
-                                            .on_hover_text("Reset Cine FPS")
+                                        if Self::reset_button(ui, row_height, "Reset Cine FPS")
                                             .clicked()
                                         {
                                             self.cine_fps =
