@@ -38,7 +38,7 @@ Want to try Perspecta without installing it? [Open the browser demo](https://per
 - Live distance measurement with DICOM pixel spacing support when available (`mm`, fallback to `px`).
 - Mouse-wheel zoom + drag pan in single-image and multi-view (`1x2` / `1x3` / `2x2` / `2x4`) mammo views.
 - Typical DICOM mouse conventions (single modifier): `Shift + wheel` for frame navigation and `Shift + drag` for window/level in multi-view layouts.
-- Metadata side panel for quick inspection, with a full-field popup for the active object (`V` by default, configurable in Settings).
+- Metadata side panel for quick inspection. Open **View all fields** (`V` by default) to search the active object's metadata by keyword, tag, VR, or value, including fields inside sequences.
 - Launch through a custom URL scheme (`perspecta://...`).
 - Launch directly from DICOMweb (study/series/instance aware).
 
@@ -196,6 +196,8 @@ This writes a desktop entry under `~/.local/share/applications`.
 ## Keyboard Shortcuts
 
 The single-key shortcuts below are defaults. Change or individually reset them in **Settings**, or use **Reset all** to restore the shortcuts, secondary color, and visible metadata field selection. Reserved navigation and close shortcuts cannot be reassigned.
+
+While typing in the metadata search box, single-key shortcuts pause. Search ignores case and updates as you type. Select **Clear** to show all fields again.
 
 - `C` (default): toggle cine mode
 - `G` (default): toggle image overlay (GSPS, Mammography CAD SR marks, or a matching Parametric Map, when available)
