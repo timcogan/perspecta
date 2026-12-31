@@ -2,7 +2,7 @@
 title = "Viewer Basics"
 description = "Learn the main viewer layouts, controls, and overlay behavior in Perspecta."
 weight = 15
-last_updated = "2026-12-30"
+last_updated = "2026-12-31"
 +++
 
 Use this page after a study or report is already open. It covers the main viewer layouts, navigation, zoom and pan behavior, cine, and overlays.
@@ -20,7 +20,7 @@ Use this page after a study or report is already open. It covers the main viewer
 
 ## Search metadata
 
-Select **View all fields** or press `V`. In the search box marked with a magnifying glass, type part of a DICOM keyword, tag, value representation (VR), or value. For example, `spacing` finds `PixelSpacing`. Results update as you type and ignore case. Sequences expand to show matching fields under their original item numbers.
+Select **View all fields** or press `V`. In the search box marked with a magnifying glass, type part of a DICOM keyword, tag, value representation (VR), or value. For example, `spacing` finds `PixelSpacing`. Results update as you type and ignore case. Sequences expand to show matching fields under their original item numbers. If you collapse a sequence, it stays closed until you change the search or reopen it yourself.
 
 Single-key shortcuts pause while you type. Select **Clear** to see all fields again. Closing the popup or switching objects clears the search.
 

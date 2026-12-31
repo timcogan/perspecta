@@ -3357,6 +3357,7 @@ impl eframe::App for DicomViewerApp {
         let mut next_overlay_pressed = false;
         let mut toggle_metadata_pressed = false;
         let mut escape_pressed = false;
+        self.focus_metadata_search_on_press(ctx);
         let editing_text = ctx.text_edit_focused();
         ctx.input_mut(|input| {
             if input.consume_key(
@@ -5137,7 +5138,7 @@ mod tests {
         DicomSource::from_memory(preferred_name, bytes)
     }
 
-    fn test_memory_image_source(
+    pub(super) fn test_memory_image_source(
         preferred_name: &str,
         study_uid: &str,
         series_uid: &str,
