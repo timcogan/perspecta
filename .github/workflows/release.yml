@@ -1,7 +1,6 @@
 # This file is based on the cargo-dist GitHub Actions template.
-# It publishes artifacts to GitHub Releases when a version bump lands on the
-# default branch, building artifacts before cargo-dist uploads them to a single
-# validated draft release and publishes it.
+# A version bump on the default branch builds all artifacts, attaches them
+# to one validated draft, and publishes it after verifying the uploads.
 name: Release
 
 permissions:
@@ -154,7 +153,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${{ github.event_name }}" == "pull_request" || "$PUBLISHING" != "true" ]]; then
-            dist plan --output-format=json --target=x86_64-unknown-linux-gnu > plan-dist-manifest.json
+            dist plan --output-format=json > plan-dist-manifest.json
           else
             dist host --steps=create --tag="$TAG" --output-format=json > plan-dist-manifest.json
           fi
@@ -282,9 +281,11 @@ jobs:
         shell: bash
         env:
           TAG_FLAG: ${{ needs.plan.outputs.tag_flag }}
+          # Keep build-machine paths out of the distributed Rust binaries.
+          CARGO_PROFILE_DIST_TRIM_PATHS: "all"
         run: |
           set -euo pipefail
-          dist build $TAG_FLAG --target=${{ join(matrix.targets, ',') }} --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
+          dist build "$TAG_FLAG" --print=linkage --output-format=json ${{ matrix.dist_args }} > dist-manifest.json
           echo "dist ran successfully"
       - name: Attest
         uses: actions/attest-build-provenance@v4
@@ -336,7 +337,7 @@ jobs:
           TAG_FLAG: ${{ needs.plan.outputs.tag_flag }}
         run: |
           set -euo pipefail
-          dist build $TAG_FLAG --target=x86_64-unknown-linux-gnu --output-format=json --artifacts=global > dist-manifest.json
+          dist build "$TAG_FLAG" --output-format=json --artifacts=global > dist-manifest.json
           echo "dist ran successfully"
           echo "paths<<EOF" >> "$GITHUB_OUTPUT"
           jq --raw-output ".upload_files[]" dist-manifest.json >> "$GITHUB_OUTPUT"
@@ -382,24 +383,18 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$TAG_FLAG" =~ ^--tag=v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
-          dist host $TAG_FLAG --steps=upload --steps=release --steps=announce --output-format=json > dist-manifest.json
-          echo "artifacts uploaded and released successfully"
-          cat dist-manifest.json
-          echo "manifest=$(jq -c '.' dist-manifest.json)" >> "$GITHUB_OUTPUT"
+          dist host "$TAG_FLAG" --steps=upload --steps=release --steps=announce --no-local-paths --output-format=json > dist-manifest.json
       - name: Upload dist manifest
         uses: actions/upload-artifact@v7
         with:
           name: artifacts-dist-manifest
           path: dist-manifest.json
-      - name: Download GitHub Artifacts
-        uses: actions/download-artifact@v8
-        with:
-          pattern: artifacts-*
-          path: artifacts
-          merge-multiple: true
-      - name: Cleanup
-        run: |
-          rm -f artifacts/*-dist-manifest.json
+      - name: Upload and verify planned files on the draft
+        env:
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ needs.plan.outputs.tag }}
+          PLAN_MANIFEST: ${{ needs.plan.outputs.val }}
+        run: python3 -B scripts/release_assets.py
 
   publish-release:
     needs: [plan, create-release, host]
