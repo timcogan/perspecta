@@ -3,7 +3,8 @@
 This project uses Semantic Versioning and publishes binaries via GitHub Actions.
 The release workflow watches for a version bump in `Cargo.toml` on `main` or
 `master`, builds all release artifacts, then creates a draft `vX.Y.Z` GitHub
-Release immediately before `cargo-dist` uploads and publishes the artifacts.
+Release. The workflow uploads the files listed by `cargo-dist` and verifies
+the attachments before publishing the draft.
 If a release needs to be retried, the workflow can also be started manually with
 GitHub Actions `workflow_dispatch`.
 
@@ -31,7 +32,8 @@ GitHub Actions `workflow_dispatch`.
    - detect that the package version changed
    - build every platform artifact before creating a GitHub Release
    - create or reuse exactly one draft `vX.Y.Z` release for that commit
-   - let `cargo-dist` upload release artifacts into that draft
+   - upload the planned archives, installers, and checksums to the draft
+   - verify that each attachment is present with the expected size
    - publish the finished GitHub Release automatically
 8. If a build fails, rerun the existing workflow or start the `Release` workflow
    manually from the Actions tab on `main` or `master`; no draft is created until
@@ -53,6 +55,15 @@ Manual reviewer approval is optional.
 The crates.io Trusted Publisher must specify `crates-io` as its environment.
 
 ## Local Prerelease Builds
+
+The release workflow sets `CARGO_PROFILE_DIST_TRIM_PATHS=all` when building
+native binaries to remove local source paths. Use the pinned Rust toolchain
+and the same setting when checking a distribution archive locally. For example,
+on Linux x86-64, run the following from the release branch.
+
+```sh
+CARGO_PROFILE_DIST_TRIM_PATHS=all dist build --artifacts=local --target=x86_64-unknown-linux-gnu
+```
 
 For frequent local debug builds, keep `Cargo.toml` on the plain `X.Y.Z` version
 and use timestamped prerelease suffixes only in the local build environment:
@@ -77,7 +88,7 @@ local build ID, set `LOCAL_BUILD_TIMESTAMP=YYYYMMDDHHMMSS`.
 - Review historical duplicate drafts in the GitHub Releases UI and remove them
   only after confirming that the corresponding published release is complete.
 - Release automation only supports plain `X.Y.Z` versions (no suffixes).
-- `dist-workspace.toml` does not need a version bump for application releases; it only changes when the dist tool version or release targets change.
+- `dist-workspace.toml` does not need a version bump for application releases. Update it when the dist tool, release targets, or build runners change.
 
 ## Browser Preview and GitHub Pages
 
